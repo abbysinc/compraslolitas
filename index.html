@@ -5,31 +5,6 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Compras / Gastos</title>
 
-<!-- ================= FIREBASE ================= -->
-<script type="module">
-  import { initializeApp } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-app.js";
-  import {
-    getFirestore, collection, addDoc, getDocs,
-    query, orderBy, deleteDoc, doc
-  } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore.js";
-
-  const firebaseConfig = {
-    apiKey: "AIzaSyBxIyHent1A1WNxHqp4KeKf2w0BExiuVgI",
-    authDomain: "lolitasinventory.firebaseapp.com",
-    projectId: "lolitasinventory",
-    storageBucket: "lolitasinventory.firebasestorage.app",
-    messagingSenderId: "77281403412",
-    appId: "1:77281403412:web:4ff274a6dbb196387b7d01"
-  };
-
-  const app = initializeApp(firebaseConfig);
-  const db = getFirestore(app);
-
-  window.db = db;
-  window.fs = { collection, addDoc, getDocs, query, orderBy, deleteDoc, doc };
-</script>
-
-<!-- ================= ESTILOS ================= -->
 <style>
 :root{
   --bg:#0b0b10;
@@ -49,12 +24,7 @@ body{
   margin:auto;
   padding:18px;
 }
-h1{
-  display:flex;
-  align-items:center;
-  gap:10px;
-  font-size:22px;
-}
+h1{font-size:22px}
 button{
   border:none;
   border-radius:10px;
@@ -73,17 +43,14 @@ input, textarea, select{
   color:white;
   font-size:13px;
 }
-input::placeholder, textarea::placeholder{color:#666}
 textarea{resize:vertical}
 .row{display:flex;gap:10px;flex-wrap:wrap}
 .card{
   background:var(--card);
   padding:14px;
   border-radius:14px;
-  box-shadow:0 10px 30px rgba(0,0,0,.4);
 }
 .small{font-size:12px;color:var(--muted)}
-hr{border:none;border-top:1px solid #222;margin:14px 0}
 .grid{
   display:grid;
   grid-template-columns:repeat(auto-fill,minmax(260px,1fr));
@@ -125,20 +92,19 @@ hr{border:none;border-top:1px solid #222;margin:14px 0}
     <input id="search" placeholder="Buscar (texto o fecha YYYY-MM-DD)" style="flex:1">
   </div>
 
-  <hr>
+  <br>
 
   <div class="row">
     <div class="badge">Hoy: <span id="totalDay">C$0.00</span></div>
     <div class="badge">Mes: <span id="totalMonth">C$0.00</span></div>
   </div>
 
-  <hr>
+  <br>
 
   <div id="list" class="grid"></div>
-
 </div>
 
-<!-- =============== MODAL =============== -->
+<!-- MODAL -->
 <div id="modal" class="modal hidden">
   <div class="modal-content">
     <h3>Registrar gasto</h3>
@@ -164,12 +130,33 @@ hr{border:none;border-top:1px solid #222;margin:14px 0}
 
     <div class="row">
       <button id="save" class="primary">Guardar</button>
-      <button onclick="modal.classList.add('hidden')">Cancelar</button>
+      <button id="cancel">Cancelar</button>
     </div>
   </div>
 </div>
 
-<script>
+<!-- ================= SCRIPT ÚNICO ================= -->
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-app.js";
+import {
+  getFirestore, collection, addDoc, onSnapshot,
+  query, orderBy, deleteDoc, doc
+} from "https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore.js";
+
+/* 🔥 FIREBASE CONFIG */
+const firebaseConfig = {
+  apiKey: "AIzaSyBxIyHent1A1WNxHqp4KeKf2w0BExiuVgI",
+  authDomain: "lolitasinventory.firebaseapp.com",
+  projectId: "lolitasinventory",
+  storageBucket: "lolitasinventory.firebasestorage.app",
+  messagingSenderId: "77281403412",
+  appId: "1:77281403412:web:4ff274a6dbb196387b7d01"
+};
+
+const app = initializeApp(firebaseConfig);
+const db = getFirestore(app);
+
+/* ELEMENTOS */
 const modal = document.getElementById("modal");
 const list = document.getElementById("list");
 const search = document.getElementById("search");
@@ -182,7 +169,9 @@ const categoryEl = document.getElementById("category");
 
 let cache = [];
 
+/* BOTONES */
 document.getElementById("btnNew").onclick = ()=>modal.classList.remove("hidden");
+document.getElementById("cancel").onclick = ()=>modal.classList.add("hidden");
 
 document.getElementById("save").onclick = async ()=>{
   if(!placeEl.value || !amountEl.value){
@@ -190,60 +179,72 @@ document.getElementById("save").onclick = async ()=>{
     return;
   }
 
-  const now = new Date();
+  await addDoc(collection(db,"expenses"),{
+    place: placeEl.value.trim(),
+    description: descEl.value.trim(),
+    category: categoryEl.value,
+    amount: Number(amountEl.value),
+    currency: currencyEl.value,
+    createdAt: new Date().toISOString(),
+    createdAtMs: Date.now()
+  });
 
-  await fs.addDoc(
-    fs.collection(db,"expenses"),
-    {
-      place: placeEl.value.trim(),
-      description: descEl.value.trim(),
-      category: categoryEl.value,
-      amount: Number(amountEl.value),
-      currency: currencyEl.value,
-      createdAt: now.toISOString(),
-      createdAtMs: now.getTime()
-    }
-  );
-
-  modal.classList.add("hidden");
   placeEl.value = descEl.value = amountEl.value = "";
-  load();
+  modal.classList.add("hidden");
 };
 
-async function load(){
-  list.innerHTML = "Cargando...";
-  cache = [];
+/* 🔥 ESCUCHA EN TIEMPO REAL (NO SE BORRA JAMÁS) */
+const q = query(collection(db,"expenses"), orderBy("createdAtMs","desc"));
 
-  const q = fs.query(
-    fs.collection(db,"expenses"),
-    fs.orderBy("createdAtMs","desc")
-  );
+onSnapshot(q, snap=>{
+  cache=[];
+  list.innerHTML="";
 
-  const snap = await fs.getDocs(q);
-
-  let totalDay = 0;
-  let totalMonth = 0;
+  let totalDay=0, totalMonth=0;
   const today = new Date().toISOString().slice(0,10);
   const month = today.slice(0,7);
 
   snap.forEach(d=>{
-    const e = {id:d.id,...d.data()};
+    const e={id:d.id,...d.data()};
     cache.push(e);
 
-    const dte = e.createdAt.slice(0,10);
+    const dte=e.createdAt.slice(0,10);
     if(dte===today) totalDay+=e.amount;
     if(dte.startsWith(month)) totalMonth+=e.amount;
+
+    const card=document.createElement("div");
+    card.className="card";
+    card.innerHTML=`
+      <strong>${e.place}</strong>
+      <div class="small">${e.category}</div>
+      <div class="small">${e.description||"Sin detalle"}</div>
+      <div><strong>${e.currency}${e.amount.toFixed(2)}</strong></div>
+      <div class="small">${new Date(e.createdAt).toLocaleString()}</div>
+      <br>
+      <button class="danger">Eliminar</button>
+    `;
+    card.querySelector("button").onclick=()=>{
+      if(confirm("¿Eliminar gasto?")){
+        deleteDoc(doc(db,"expenses",e.id));
+      }
+    };
+    list.appendChild(card);
   });
 
   document.getElementById("totalDay").textContent="C$"+totalDay.toFixed(2);
   document.getElementById("totalMonth").textContent="C$"+totalMonth.toFixed(2);
+});
 
-  render(cache);
-}
-
-function render(arr){
+/* BUSCADOR */
+search.addEventListener("input",()=>{
+  const q=search.value.toLowerCase();
   list.innerHTML="";
-  arr.forEach(e=>{
+  cache.filter(e=>
+    e.place.toLowerCase().includes(q)||
+    e.description.toLowerCase().includes(q)||
+    e.category.toLowerCase().includes(q)||
+    e.createdAt.includes(q)
+  ).forEach(e=>{
     const c=document.createElement("div");
     c.className="card";
     c.innerHTML=`
@@ -251,32 +252,10 @@ function render(arr){
       <div class="small">${e.category}</div>
       <div class="small">${e.description||"Sin detalle"}</div>
       <div><strong>${e.currency}${e.amount.toFixed(2)}</strong></div>
-      <div class="small">${new Date(e.createdAt).toLocaleString()}</div>
-      <hr>
-      <button class="danger">Eliminar</button>
     `;
-    c.querySelector("button").onclick=async()=>{
-      if(confirm("¿Eliminar gasto?")){
-        await fs.deleteDoc(fs.doc(db,"expenses",e.id));
-        load();
-      }
-    };
     list.appendChild(c);
   });
-}
-
-search.addEventListener("input",()=>{
-  const q=search.value.toLowerCase();
-  if(!q){render(cache);return;}
-  render(cache.filter(e=>
-    e.place.toLowerCase().includes(q)||
-    e.description.toLowerCase().includes(q)||
-    e.category.toLowerCase().includes(q)||
-    e.createdAt.includes(q)
-  ));
 });
-
-load();
 </script>
 </body>
 </html>
