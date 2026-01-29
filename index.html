@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Compras / Gastos</title>
+
+<!-- ================= FIREBASE ================= -->
+<script type="module">
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-app.js";
+  import {
+    getFirestore, collection, addDoc, getDocs,
+    query, orderBy, deleteDoc, doc
+  } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore.js";
+
+  const firebaseConfig = {
+    apiKey: "AIzaSyBxIyHent1A1WNxHqp4KeKf2w0BExiuVgI",
+    authDomain: "lolitasinventory.firebaseapp.com",
+    projectId: "lolitasinventory",
+    storageBucket: "lolitasinventory.firebasestorage.app",
+    messagingSenderId: "77281403412",
+    appId: "1:77281403412:web:4ff274a6dbb196387b7d01"
+  };
+
+  const app = initializeApp(firebaseConfig);
+  const db = getFirestore(app);
+
+  window.db = db;
+  window.collection = collection;
+  window.addDoc = addDoc;
+  window.getDocs = getDocs;
+  window.query = query;
+  window.orderBy = orderBy;
+  window.deleteDoc = deleteDoc;
+  window.doc = doc;
+</script>
+
+<!-- ================= ESTILOS ================= -->
+<style>
+body{
+  font-family: system-ui, Arial;
+  background:#0b0b10;
+  color:#fff;
+  padding:20px;
+}
+h1{margin-bottom:10px}
+button{
+  padding:12px 16px;
+  border:none;
+  border-radius:12px;
+  cursor:pointer;
+  font-weight:900;
+}
+.primary{background:#ff1493;color:#fff}
+.danger{background:#ff3b3b;color:#fff}
+.card{
+  background:#fff;
+  color:#111;
+  padding:14px;
+  border-radius:16px;
+  margin-bottom:12px;
+}
+.modal{
+  position:fixed; inset:0;
+  background:rgba(0,0,0,.8);
+  display:flex; justify-content:center; align-items:center;
+}
+.modal-content{
+  background:#fff;
+  color:#111;
+  padding:18px;
+  border-radius:18px;
+  width:100%;
+  max-width:520px;
+}
+input, textarea, select{
+  width:100%;
+  padding:10px;
+  margin-top:6px;
+  margin-bottom:10px;
+  border-radius:10px;
+  border:1px solid #ccc;
+}
+.hidden{display:none}
+.flex{display:flex;gap:10px;flex-wrap:wrap}
+small{color:#555}
+hr{margin:20px 0}
+.total-box{
+  background:#151526;
+  padding:14px;
+  border-radius:16px;
+  font-weight:900;
+}
+</style>
+</head>
+
+<body>
+
+<h1>💸 Compras / Gastos</h1>
+
+<div class="flex">
+  <button id="newExpense" class="primary">+ Registrar gasto</button>
+  <input id="search" placeholder="Buscar (texto o fecha YYYY-MM-DD)">
+</div>
+
+<hr>
+
+<div class="flex">
+  <div class="total-box">Total Hoy: <span id="totalDay">C$0.00</span></div>
+  <div class="total-box">Total Mes: <span id="totalMonth">C$0.00</span></div>
+</div>
+
+<hr>
+
+<div id="history"></div>
+
+<!-- ================= MODAL ================= -->
+<div id="modal" class="modal hidden">
+  <div class="modal-content">
+    <h2>Registrar gasto</h2>
+
+    <label>Proveedor / Lugar</label>
+    <input id="place">
+
+    <label>Descripción</label>
+    <textarea id="desc"></textarea>
+
+    <label>Categoría</label>
+    <select id="category">
+      <option value="General">General</option>
+      <option value="Papelería">Papelería</option>
+      <option value="Servicios">Servicios</option>
+      <option value="Transporte">Transporte</option>
+      <option value="Alimentos">Alimentos</option>
+      <option value="Otros">Otros</option>
+    </select>
+
+    <label>Monto</label>
+    <input type="number" id="amount">
+
+    <label>Moneda</label>
+    <select id="currency">
+      <option value="C$">Córdobas</option>
+      <option value="$">Dólares</option>
+    </select>
+
+    <div class="flex">
+      <button id="save" class="primary">Guardar</button>
+      <button id="close">Cancelar</button>
+    </div>
+  </div>
+</div>
+
+<!-- ================= FACTURA ================= -->
+<div id="invoiceModal" class="modal hidden">
+  <div class="modal-content">
+    <h2>🧾 Factura de gasto</h2>
+    <div id="invoiceBody"></div>
+    <div class="flex">
+      <button onclick="window.print()" class="primary">Imprimir</button>
+      <button onclick="invoiceModal.classList.add('hidden')">Cerrar</button>
+    </div>
+  </div>
+</div>
+
+<!-- ================= SCRIPT ================= -->
+<script>
+const modal = document.getElementById("modal");
+const historyEl = document.getElementById("history");
+const searchEl = document.getElementById("search");
+const invoiceModal = document.getElementById("invoiceModal");
+const invoiceBody = document.getElementById("invoiceBody");
+
+const placeEl = document.getElementById("place");
+const descEl = document.getElementById("desc");
+const amountEl = document.getElementById("amount");
+const currencyEl = document.getElementById("currency");
+const categoryEl = document.getElementById("category");
+
+let cache = [];
+
+document.getElementById("newExpense").onclick = () => modal.classList.remove("hidden");
+document.getElementById("close").onclick = () => modal.classList.add("hidden");
+
+document.getElementById("save").onclick = async () => {
+  if (!placeEl.value || !amountEl.value){
+    alert("Proveedor y monto son obligatorios");
+    return;
+  }
+
+  const now = new Date();
+
+  await addDoc(collection(db,"expenses"),{
+    place: placeEl.value,
+    description: descEl.value,
+    category: categoryEl.value,
+    amount: Number(amountEl.value),
+    currency: currencyEl.value,
+    createdAt: now.toISOString(),
+    createdAtMs: now.getTime()
+  });
+
+  modal.classList.add("hidden");
+  placeEl.value = descEl.value = amountEl.value = "";
+  loadHistory();
+};
+
+async function loadHistory(){
+  historyEl.innerHTML = "Cargando...";
+  const q = query(collection(db,"expenses"), orderBy("createdAtMs","desc"));
+  const snap = await getDocs(q);
+
+  cache = [];
+  historyEl.innerHTML = "";
+
+  let totalDay = 0;
+  let totalMonth = 0;
+
+  const today = new Date().toISOString().slice(0,10);
+  const month = today.slice(0,7);
+
+  snap.forEach(d=>{
+    const e = d.data();
+    cache.push({id:d.id,...e});
+
+    const date = e.createdAt.slice(0,10);
+    if (date === today) totalDay += e.amount;
+    if (date.startsWith(month)) totalMonth += e.amount;
+  });
+
+  document.getElementById("totalDay").textContent = "C$" + totalDay.toFixed(2);
+  document.getElementById("totalMonth").textContent = "C$" + totalMonth.toFixed(2);
+
+  render(cache);
+}
+
+function render(list){
+  historyEl.innerHTML = "";
+  list.forEach(e=>{
+    const card = document.createElement("div");
+    card.className = "card";
+    card.innerHTML = `
+      <strong>${e.place}</strong> (${e.category})<br>
+      ${e.description || "Sin detalle"}<br>
+      <strong>${e.currency}${e.amount.toFixed(2)}</strong><br>
+      <small>${new Date(e.createdAt).toLocaleString()}</small><br><br>
+      <div class="flex">
+        <button class="primary">Ver factura</button>
+        <button class="danger">Eliminar</button>
+      </div>
+    `;
+    card.children[5].children[0].onclick = ()=>openInvoice(e);
+    card.children[5].children[1].onclick = async ()=>{
+      if(confirm("¿Eliminar gasto?")){
+        await deleteDoc(doc(db,"expenses",e.id));
+        loadHistory();
+      }
+    };
+    historyEl.appendChild(card);
+  });
+}
+
+function openInvoice(e){
+  invoiceBody.innerHTML = `
+    <p><strong>Proveedor:</strong> ${e.place}</p>
+    <p><strong>Categoría:</strong> ${e.category}</p>
+    <p><strong>Descripción:</strong> ${e.description}</p>
+    <p><strong>Monto:</strong> ${e.currency}${e.amount.toFixed(2)}</p>
+    <p><strong>Fecha:</strong> ${new Date(e.createdAt).toLocaleString()}</p>
+  `;
+  invoiceModal.classList.remove("hidden");
+}
+
+searchEl.addEventListener("input",()=>{
+  const q = searchEl.value.toLowerCase().trim();
+  if (!q){ render(cache); return; }
+  render(cache.filter(e =>
+    e.place.toLowerCase().includes(q) ||
+    e.description.toLowerCase().includes(q) ||
+    e.category.toLowerCase().includes(q) ||
+    e.createdAt.includes(q)
+  ));
+});
+
+loadHistory();
+</script>
+
+</body>
+</html>
